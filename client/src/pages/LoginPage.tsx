@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/lib/supabase";
+import { supabase, initialAuthCallback } from "@/lib/supabase";
+import { useSession } from "@/contexts/SessionContext";
 import { DataPatternLogo } from "@/components/DataPatternLogo";
 type AuthView = "login" | "create" | "forgot";
 
@@ -43,6 +44,11 @@ function EyeIcon({ open }: { open: boolean }) {
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const {
+    emailVerificationStatus,
+    emailVerificationError,
+    clearEmailVerificationStatus,
+  } = useSession();
 
   const [view, setView] = useState<AuthView>("login");
 
@@ -68,8 +74,35 @@ export default function LoginPage() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
 
+  // Display confirmation or error banner after email verification redirect
+  useEffect(() => {
+    if (emailVerificationStatus === 'verified') {
+      setView('login');
+      setError('');
+      setSuccessMessage('Email verified successfully! Please sign in with your credentials.');
+      clearEmailVerificationStatus();
+    } else if (emailVerificationStatus === 'error') {
+      setView('login');
+      setSuccessMessage('');
+      setError(
+        emailVerificationError ||
+          'Email verification link is invalid or has expired. Please sign up again or request a new link.',
+      );
+      clearEmailVerificationStatus();
+    }
+  }, [emailVerificationStatus, emailVerificationError, clearEmailVerificationStatus]);
+
   // On mount, check if a Supabase session or legacy reviewer session exists
   useEffect(() => {
+    // Do not auto-redirect to /screening or /reset-password during email verification handling
+    if (
+      initialAuthCallback.type === 'verification' ||
+      emailVerificationStatus === 'verifying' ||
+      emailVerificationStatus === 'verified'
+    ) {
+      return;
+    }
+
     // Forward password recovery tokens or errors immediately to /reset-password
     const hash = window.location.hash || '';
     const search = window.location.search || '';
@@ -102,7 +135,7 @@ export default function LoginPage() {
         })
         .catch(() => {});
     });
-  }, [navigate]);
+  }, [navigate, emailVerificationStatus]);
 
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -196,6 +229,7 @@ export default function LoginPage() {
         email: trimmedEmail,
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}/login?verified=1`,
           data: {
             full_name: trimmedName,
             // role is explicitly defaulted to reviewer server-side/trigger

@@ -7,14 +7,20 @@ import React, {
   useRef,
 } from 'react';
 import { apiFetch } from '@/lib/api';
-import { supabase } from '@/lib/supabase';
+import { supabase, initialAuthCallback } from '@/lib/supabase';
+import { clearAllAtsDrafts } from '@/lib/ats-storage';
 import type { ClientSession } from '@chat-template/auth';
+
+export type EmailVerificationStatus = 'idle' | 'verifying' | 'verified' | 'error';
 
 interface SessionContextType {
   session: ClientSession | null;
   loading: boolean;
   error: Error | null;
   refetch: () => Promise<void>;
+  emailVerificationStatus: EmailVerificationStatus;
+  emailVerificationError: string | null;
+  clearEmailVerificationStatus: () => void;
 }
 
 const SessionContext = createContext<SessionContextType | undefined>(undefined);
@@ -23,7 +29,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<ClientSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [emailVerificationStatus, setEmailVerificationStatus] =
+    useState<EmailVerificationStatus>(
+      initialAuthCallback.type === 'verification' ? 'verifying' : 'idle',
+    );
+  const [emailVerificationError, setEmailVerificationError] = useState<string | null>(
+    null,
+  );
   const initialFetchDone = useRef(false);
+  const handlingVerificationRef = useRef(
+    initialAuthCallback.type === 'verification',
+  );
+  const verificationHandledOnceRef = useRef(false);
 
   const fetchSession = useCallback(async (showLoading = false) => {
     try {
@@ -48,13 +65,73 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const clearEmailVerificationStatus = useCallback(() => {
+    setEmailVerificationStatus('idle');
+    setEmailVerificationError(null);
+  }, []);
+
   useEffect(() => {
-    // Initial fetch on application boot
-    fetchSession(true);
+    const completeEmailVerificationSignOut = async () => {
+      if (verificationHandledOnceRef.current) return;
+      verificationHandledOnceRef.current = true;
+      handlingVerificationRef.current = true;
+      setLoading(true);
+
+      try {
+        if (initialAuthCallback.error) {
+          setEmailVerificationStatus('error');
+          setEmailVerificationError(
+            initialAuthCallback.errorDescription ||
+              'Email verification link is invalid or has expired. Please sign up again or request a new link.',
+          );
+          setSession(null);
+          return;
+        }
+
+        // Wait for Supabase client to finish any URL token/code exchange
+        // so the user's email is confirmed on the backend before signing out.
+        await supabase.auth.getSession().catch(() => {});
+
+        // Immediately sign out of the auto-created verification session
+        await supabase.auth.signOut().catch(() => {});
+
+        // Clear any cached draft or profile state
+        clearAllAtsDrafts();
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem('dp_profile_name');
+        }
+
+        setSession(null);
+        setEmailVerificationStatus('verified');
+        setEmailVerificationError(null);
+      } finally {
+        if (typeof window !== 'undefined') {
+          try {
+            window.history.replaceState(null, '', '/login');
+          } catch {
+            // Ignore history errors
+          }
+        }
+        handlingVerificationRef.current = false;
+        initialFetchDone.current = true;
+        setLoading(false);
+      }
+    };
+
+    if (initialAuthCallback.type === 'verification') {
+      completeEmailVerificationSignOut();
+    } else {
+      // Initial fetch on application boot
+      fetchSession(true);
+    }
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, currentSession) => {
+    } = supabase.auth.onAuthStateChange(async (event, _currentSession) => {
+      if (handlingVerificationRef.current) {
+        return;
+      }
+
       if (event === 'SIGNED_OUT') {
         setSession(null);
         setLoading(false);
@@ -78,6 +155,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         loading,
         error,
         refetch: async () => fetchSession(false),
+        emailVerificationStatus,
+        emailVerificationError,
+        clearEmailVerificationStatus,
       }}
     >
       {children}
