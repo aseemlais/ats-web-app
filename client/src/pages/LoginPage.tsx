@@ -239,7 +239,7 @@ export default function LoginPage() {
 
       if (signUpError) {
         if (signUpError.message?.toLowerCase().includes('already registered')) {
-          setError('An account with this email already exists. Please sign in.');
+          setError('An account with this email already exists. Please sign in or reset your password.');
         } else {
           setError(signUpError.message || 'Unable to register account. Please try again.');
         }
@@ -247,6 +247,16 @@ export default function LoginPage() {
       }
 
       if (data?.user) {
+        // When email enumeration protection is enabled, Supabase returns a user object
+        // with an empty identities array if the email is already registered.
+        const isExistingAccount =
+          Array.isArray(data.user.identities) && data.user.identities.length === 0;
+
+        if (isExistingAccount) {
+          setError('An account with this email already exists. Please sign in or reset your password.');
+          return;
+        }
+
         const isConfirmed = Boolean(data.user.email_confirmed_at || data.user.confirmed_at);
         if (isConfirmed) {
           setSuccessMessage('Account created and verified successfully. You can now sign in.');
