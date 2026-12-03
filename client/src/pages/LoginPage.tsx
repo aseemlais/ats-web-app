@@ -238,8 +238,19 @@ export default function LoginPage() {
       });
 
       if (signUpError) {
-        if (signUpError.message?.toLowerCase().includes('already registered')) {
+        const msg = signUpError.message?.toLowerCase() || '';
+        const isRateLimit =
+          (signUpError as { code?: string; status?: number }).code === 'over_email_send_rate_limit' ||
+          (signUpError as { status?: number }).status === 429 ||
+          msg.includes('rate limit') ||
+          msg.includes('limit exceeded');
+
+        if (msg.includes('already registered')) {
           setError('An account with this email already exists. Please sign in or reset your password.');
+        } else if (isRateLimit) {
+          setError(
+            'Verification email limit exceeded. Please wait a few minutes and try again, or ask your administrator to configure Custom SMTP / confirm your account.',
+          );
         } else {
           setError(signUpError.message || 'Unable to register account. Please try again.');
         }
@@ -295,10 +306,23 @@ export default function LoginPage() {
       );
 
       if (resetError) {
-        setError(
-          resetError.message ||
-            "Unable to process your password reset request.",
-        );
+        const msg = resetError.message?.toLowerCase() || '';
+        const isRateLimit =
+          (resetError as { code?: string; status?: number }).code === 'over_email_send_rate_limit' ||
+          (resetError as { status?: number }).status === 429 ||
+          msg.includes('rate limit') ||
+          msg.includes('limit exceeded');
+
+        if (isRateLimit) {
+          setError(
+            'Password reset email limit exceeded. Please wait a few minutes and try again, or contact your administrator.',
+          );
+        } else {
+          setError(
+            resetError.message ||
+              "Unable to process your password reset request.",
+          );
+        }
         return;
       }
 
@@ -709,9 +733,10 @@ export default function LoginPage() {
                   {/* Sign In */}
                   <button
                     type="submit"
-                    className="w-full h-12 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow-lg shadow-blue-600/20 hover:bg-blue-700 active:bg-blue-800 transition cursor-pointer"
+                    disabled={isLoggingIn}
+                    className="w-full h-12 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow-lg shadow-blue-600/20 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
                   >
-                    Sign In
+                    {isLoggingIn ? "Signing In..." : "Sign In"}
                   </button>
 
                   {/* Create Account */}
@@ -900,9 +925,10 @@ export default function LoginPage() {
                   {/* Create Account */}
                   <button
                     type="submit"
-                    className="w-full h-12 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow-lg shadow-blue-600/20 hover:bg-blue-700 active:bg-blue-800 transition cursor-pointer mt-2"
+                    disabled={isRegistering}
+                    className="w-full h-12 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow-lg shadow-blue-600/20 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer mt-2"
                   >
-                    Create Account
+                    {isRegistering ? "Creating Account..." : "Create Account"}
                   </button>
 
                   {/* Sign In */}
